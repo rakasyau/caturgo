@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>♟️ CaturGo — Wood &amp; Neon</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="bg-glow"></div>
+
+  <!-- SETUP SCREEN (tampil saat pertama kali dibuka) -->
+  <div class="setup-overlay" id="setupOverlay">
+    <div class="setup-card">
+      <div class="setup-logo">♞ Catur<span class="logo-accent">Go</span></div>
+      <div class="setup-tagline">Pilih pengaturanmu, lalu mulai duel!</div>
+
+      <div class="setup-section">
+        <div class="setup-label">🎮 Mode</div>
+        <div class="setup-options">
+          <button class="setup-btn active" data-config="mode" data-value="pve">🤖 vs AI</button>
+          <button class="setup-btn" data-config="mode" data-value="pvp">👥 2 Pemain</button>
+        </div>
+      </div>
+
+      <div class="setup-section" id="setupDiffSection">
+        <div class="setup-label">🧠 Level AI</div>
+        <div class="setup-options">
+          <button class="setup-btn active" data-config="depth" data-value="1">🌱 Pemula</button>
+          <button class="setup-btn" data-config="depth" data-value="2">⚡ Sedang</button>
+          <button class="setup-btn" data-config="depth" data-value="3">🔥 Sulit</button>
+        </div>
+      </div>
+
+      <div class="setup-section" id="setupColorSection">
+        <div class="setup-label">♟️ Main sebagai</div>
+        <div class="setup-options">
+          <button class="setup-btn active" data-config="color" data-value="w">♔ Putih</button>
+          <button class="setup-btn" data-config="color" data-value="b">♚ Hitam</button>
+        </div>
+      </div>
+
+      <button class="big-btn setup-start" id="setupStartBtn">🚀 Mulai Main</button>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <h1 class="logo">♞ Catur<span class="logo-accent">Go</span></h1>
+    <div class="topbar-right">
+      <div class="status-pill" id="statusPill">
+        <span class="dot"></span>
+        <span id="statusText">Giliran: Putih</span>
+      </div>
+      <div class="board-tools">
+        <button class="mini-btn" id="undoBtn" title="Batalkan langkah">⟲</button>
+        <button class="mini-btn" id="flipBtn" title="Balik papan">⇅</button>
+        <button class="mini-btn gold" id="newGameBtn" title="Game baru">↻</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- LEFT: Captured pieces -->
+    <aside class="side-panel left">
+      <div class="panel-label">Bidak Tertangkap</div>
+      <div class="captured-section">
+        <div class="cap-label">Putih ▼</div>
+        <div class="captured-row" id="capturedByWhite"></div>
+      </div>
+      <div class="material-adv" id="materialAdv">Material: 0</div>
+      <div class="captured-section">
+        <div class="cap-label">Hitam ▼</div>
+        <div class="captured-row" id="capturedByBlack"></div>
+      </div>
+
+      <div class="moves-box">
+        <div class="panel-label">Riwayat</div>
+        <ol class="moves-list" id="movesList"></ol>
+      </div>
+    </aside>
+
+    <!-- CENTER: Board -->
+    <section class="board-wrap">
+      <div class="board-frame">
+        <div class="board" id="board"></div>
+        <div class="promotion-modal" id="promotionModal">
+          <div class="promo-card">
+            <div class="promo-title">Pilih Promosi</div>
+            <div class="promo-pieces" id="promoPieces"></div>
+          </div>
+        </div>
+      </div>
+      <div class="board-coords-files" id="filesCoord"></div>
+
+      <div class="board-legend">
+        <span><i class="dot move"></i>Bisa gerak</span>
+        <span><i class="dot capture"></i>Tangkap</span>
+        <span><i class="dot check"></i>Skak</span>
+      </div>
+    </section>
+
+  <div class="endgame-modal" id="endgameModal">
+    <div class="endgame-card">
+      <div class="endgame-emoji" id="endgameEmoji">♛</div>
+      <div class="endgame-title" id="endgameTitle">Skakmat!</div>
+      <div class="endgame-sub" id="endgameSub">Putih menang</div>
+      <button class="big-btn" id="endgameNewBtn">Main Lagi</button>
+    </div>
+  </div>
+
+  <script src="chess.js"></script>
+</body>
+</html>
