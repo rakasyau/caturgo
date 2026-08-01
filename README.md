@@ -2,7 +2,7 @@
 
 Game catur modern dengan AI — main melawan komputer atau lawan 2 pemain di perangkat yang sama. Dibangun murni dengan HTML, CSS, dan JavaScript (tanpa dependency).
 
-🔗 **Live demo:** https://chess-game-tau-bay.vercel.app
+🔗 **Live demo:** https://caturgo.rakasyau.my.id
 
 ## ✨ Fitur
 
