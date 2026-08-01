@@ -10,6 +10,7 @@ Game catur modern dengan AI — main melawan komputer atau lawan 2 pemain di per
 - 📖 **Opening book** — 24 line pembukaan standar (Italian, Ruy Lopez, Sicilian, French, Caro-Kann, Queen's Gambit, King's Indian, dll)
 - 🎚️ **3 level kesulitan** — Pemula / Sedang / Sulit (kedalaman pencarian & batas waktu berbeda)
 - 🎮 **Mode vs AI atau 2 Pemain** (hot-seat)
+- 🌐 **Online multiplayer** — buat game dengan kode acak (cth: `K2P9-X7`), temanmu gabung pakai kode itu; koneksi WebRTC P2P via PeerJS (tanpa backend)
 - 🏁 **Aturan lengkap** — castling, en passant, promosi (dengan modal pilihan bidak), skak, skakmat, stalemate
 - 🎨 **Tampilan menarik** — papan kayu dengan gradasi, bidak SVG detail, animasi gerakan & capture smooth, tema dark neon
 - 📱 **Responsive** — desktop, tablet, dan smartphone (board menyesuaikan ukuran layar)

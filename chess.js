@@ -761,7 +761,7 @@ function updateMovesList() {
 // ---- Interaction ----
 function handleSquareClick(r, c) {
   if (state.animating || state.aiThinking || state.pendingPromotion) return;
-  if (state.mode === 'pve' && game.turn !== state.playerColor) return;
+  if (state.mode !== 'pvp' && game.turn !== state.playerColor) return;
 
   const piece = game.board[r][c];
 
@@ -831,7 +831,7 @@ function showPromotionModal(piece) {
   });
 }
 
-function performMove(move) {
+function performMove(move, fromRemote = false) {
   // Animate from → to
   const fromSq = boardEl.children[move.from.r * 8 + move.from.c];
   const toSq = boardEl.children[move.to.r * 8 + move.to.c];
@@ -874,6 +874,7 @@ function performMove(move) {
     updateStatus();
     updateCaptured();
     updateMovesList();
+    if (state.mode === 'online' && !fromRemote) sendMove(move);
     checkEndgame();
     if (!state.pendingPromotion && state.mode === 'pve' && game.turn !== state.playerColor && !isGameOver()) {
       scheduleAI();
@@ -906,6 +907,9 @@ function showEndgame(emoji, title, sub) {
   document.getElementById('endgameEmoji').textContent = emoji;
   document.getElementById('endgameTitle').textContent = title;
   document.getElementById('endgameSub').textContent = sub;
+  const btn = document.getElementById('endgameNewBtn');
+  btn.textContent = 'Main Lagi';
+  btn.disabled = false;
   document.getElementById('endgameModal').classList.add('show');
 }
 
@@ -954,8 +958,12 @@ document.querySelectorAll('.color-btn').forEach(b => b.addEventListener('click',
   newGame();
 }));
 
-document.getElementById('newGameBtn').addEventListener('click', newGame);
+document.getElementById('newGameBtn').addEventListener('click', () => {
+  if (state.mode === 'online') { leaveOnline(); return; }
+  newGame();
+});
 document.getElementById('undoBtn').addEventListener('click', () => {
+  if (state.mode === 'online') return;   // undo tidak berlaku di game online
   // Undo last 2 moves in PvE (player + AI), or 1 in PvP
   const n = state.mode === 'pve' ? 2 : 1;
   for (let i = 0; i < n; i++) {
@@ -974,7 +982,13 @@ document.getElementById('flipBtn').addEventListener('click', () => {
   boardEl.classList.toggle('flipped', state.flipped);
 });
 document.getElementById('endgameNewBtn').addEventListener('click', () => {
-  document.getElementById('endgameModal').classList.remove('show');
+  const modal = document.getElementById('endgameModal');
+  modal.classList.remove('show');
+  if (state.mode === 'online') {
+    if (online.disconnected) { leaveOnline(); return; }
+    sendRematch();
+    return;
+  }
   newGame();
 });
 
@@ -1001,11 +1015,30 @@ document.querySelectorAll('.setup-btn').forEach(btn => {
     document.querySelectorAll(`.setup-btn[data-config="${group}"]`).forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     setupConfig[group] = btn.dataset.value;
-    // In 2-player mode, AI-level & color don't apply — hide them
+    // Mode-dependent sections: AI level & color only for vs-AI;
+    // online shows its own lobby section instead.
     if (group === 'mode') {
-      const isPvp = btn.dataset.value === 'pvp';
-      document.getElementById('setupDiffSection').style.display = isPvp ? 'none' : '';
-      document.getElementById('setupColorSection').style.display = isPvp ? 'none' : '';
+      const m = btn.dataset.value;
+      const diffEl = document.getElementById('setupDiffSection');
+      const colorEl = document.getElementById('setupColorSection');
+      const onlineEl = document.getElementById('setupOnlineSection');
+      const startBtn = document.getElementById('setupStartBtn');
+      if (m === 'online') {
+        diffEl.style.display = 'none';
+        colorEl.style.display = 'none';
+        onlineEl.style.display = '';
+        startBtn.style.display = 'none';
+      } else if (m === 'pvp') {
+        diffEl.style.display = 'none';
+        colorEl.style.display = 'none';
+        onlineEl.style.display = 'none';
+        startBtn.style.display = '';
+      } else {
+        diffEl.style.display = '';
+        colorEl.style.display = '';
+        onlineEl.style.display = 'none';
+        startBtn.style.display = '';
+      }
     }
   });
 });
@@ -1020,6 +1053,248 @@ document.getElementById('setupStartBtn').addEventListener('click', () => {
   document.querySelectorAll('.color-btn').forEach(b => b.classList.toggle('active', b.dataset.color === state.playerColor));
   setupOverlay.classList.remove('show');
   newGame();
+});
+
+// =====================================================
+// ONLINE MODE — PeerJS (WebRTC P2P), no backend needed
+// =====================================================
+const online = {
+  peer: null, conn: null, code: null,
+  isHost: false, color: 'w',
+  connected: false, waiting: false, disconnected: false,
+  rematchMe: false, rematchThem: false,
+  keepalive: null, lastData: 0,
+};
+
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';  // tanpa huruf ambigu (I,L,O,0,1)
+
+function genRoomCode() {
+  let s = '';
+  for (let i = 0; i < 6; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return s.slice(0, 3) + '-' + s.slice(3);
+}
+
+function peerIdFromCode(code) {
+  return 'caturgo-' + code.replace('-', '').toLowerCase();
+}
+
+function onlineStatus(text, isErr = false) {
+  const el = document.getElementById('onlineStatus');
+  el.textContent = text || '';
+  el.style.color = isErr ? '#f87171' : 'var(--text-dim)';
+}
+
+function cleanupOnline() {
+  if (online.keepalive) { clearInterval(online.keepalive); online.keepalive = null; }
+  try { if (online.conn) online.conn.close(); } catch (e) {}
+  try { if (online.peer) online.peer.destroy(); } catch (e) {}
+  online.peer = null; online.conn = null; online.code = null;
+  online.connected = false; online.waiting = false; online.disconnected = false;
+  online.rematchMe = false; online.rematchThem = false;
+  online.lastData = 0;
+}
+
+function leaveOnline() {
+  cleanupOnline();
+  document.getElementById('endgameModal').classList.remove('show');
+  document.getElementById('onlineActions').style.display = '';
+  document.getElementById('onlineJoinForm').style.display = 'none';
+  document.getElementById('onlineCodeBox').style.display = 'none';
+  document.getElementById('onlineCancelWaitBtn').style.display = 'none';
+  document.getElementById('onlineCodeInput').value = '';
+  onlineStatus('');
+  setupOverlay.classList.add('show');
+  renderBoard(); updateStatus();
+}
+
+function startOnlineGame() {
+  state.mode = 'online';
+  state.playerColor = online.color;
+  document.getElementById('endgameModal').classList.remove('show');
+  setupOverlay.classList.remove('show');
+  newGame();
+}
+
+function wireConn(conn) {
+  online.conn = conn;
+  conn.on('open', () => {
+    online.connected = true;
+    online.waiting = false;
+    online.lastData = Date.now();
+    // Keepalive: ping 3s; kalau 9s+ nggak ada aktivitas, anggap putus
+    online.keepalive = setInterval(() => {
+      if (!online.connected) return;
+      try { online.conn.send({ type: 'ping' }); } catch (e) {}
+      if (Date.now() - online.lastData > 9000) handleOnlineDisconnect();
+    }, 3000);
+    startOnlineGame();
+    try { conn.send({ type: 'hello', color: online.color }); } catch (e) {}
+  });
+  conn.on('data', handleOnlineData);
+  conn.on('close', () => {
+    online.connected = false;
+    handleOnlineDisconnect();
+  });
+  conn.on('error', (e) => console.warn('[online] conn error', e));
+}
+
+function handleOnlineData(raw) {
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!data || !data.type) return;
+  online.lastData = Date.now();
+  if (data.type === 'hello' || data.type === 'ping') return;   // heartbeat / handshake
+  if (data.type === 'move') {
+    const move = data.move;
+    const oppColor = online.color === 'w' ? 'b' : 'w';
+    if (game.turn !== oppColor) return;   // bukan giliran lawan? abaikan
+    const legal = game.legalMoves().find(m =>
+      m.from.r === move.from.r && m.from.c === move.from.c &&
+      m.to.r === move.to.r && m.to.c === move.to.c &&
+      (m.promotion || null) === (move.promotion || null)
+    );
+    if (!legal) return;                    // move ilegal? abaikan
+    performMove(legal, true);
+  } else if (data.type === 'rematch') {
+    online.rematchThem = true;
+    if (online.rematchMe) {
+      online.rematchMe = false; online.rematchThem = false;
+      startOnlineGame();
+    } else {
+      document.getElementById('endgameSub').textContent = 'Lawan minta main lagi — klik "Main Lagi"';
+      const btn = document.getElementById('endgameNewBtn');
+      btn.textContent = 'Main Lagi';
+      btn.disabled = false;
+    }
+  }
+}
+
+function handleOnlineDisconnect() {
+  if (online.disconnected) return;
+  online.disconnected = true;
+  if (online.waiting) {
+    onlineStatus('Lawan batal / koneksi hilang. Coba buat lagi.', true);
+    document.getElementById('onlineCancelWaitBtn').style.display = '';
+    return;
+  }
+  showEndgame('📡', 'Lawan Terputus', 'Koneksi ke lawan hilang');
+  document.getElementById('endgameNewBtn').textContent = 'Kembali ke Menu';
+}
+
+function sendMove(move) {
+  if (!online.conn || !online.connected) return;
+  online.lastData = Date.now();
+  try {
+    online.conn.send({
+      type: 'move',
+      move: {
+        from: move.from, to: move.to,
+        piece: move.piece, captured: move.captured || null,
+        promotion: move.promotion || null,
+        enPassant: !!move.enPassant,
+        castling: move.castling || null,
+        double: !!move.double,
+      },
+    });
+  } catch (e) { console.warn('[online] send failed', e); }
+}
+
+function sendRematch() {
+  if (!online.conn || !online.connected) return;
+  online.rematchMe = true;
+  try { online.conn.send({ type: 'rematch' }); } catch (e) {}
+  document.getElementById('endgameSub').textContent = 'Menunggu lawan main lagi...';
+  document.getElementById('endgameNewBtn').textContent = 'Menunggu...';
+  document.getElementById('endgameNewBtn').disabled = true;
+}
+
+function startOnlineHost() {
+  if (typeof Peer === 'undefined') { onlineStatus('Gagal memuat modul online. Periksa internet.', true); return; }
+  online.isHost = true; online.color = 'w';
+  let attempts = 0;
+  const tryCreate = () => {
+    online.code = genRoomCode();
+    onlineStatus('Membuat game...');
+    const peer = new Peer(peerIdFromCode(online.code));
+    online.peer = peer;
+    peer.on('open', () => {
+      online.waiting = true;
+      document.getElementById('onlineCodeValue').textContent = online.code;
+      document.getElementById('onlineCodeBox').style.display = '';
+      document.getElementById('onlineCancelWaitBtn').style.display = '';
+      onlineStatus('Menunggu lawan bergabung...');
+    });
+    peer.on('connection', wireConn);
+    peer.on('error', (err) => {
+      if (err.type === 'unavailable-id' && attempts < 4) {
+        attempts++;
+        try { peer.destroy(); } catch (e) {}
+        tryCreate();
+      } else {
+        handlePeerError(err);
+      }
+    });
+  };
+  tryCreate();
+}
+
+function startOnlineGuest(code) {
+  if (typeof Peer === 'undefined') { onlineStatus('Gagal memuat modul online. Periksa internet.', true); return; }
+  online.isHost = false; online.color = 'b';
+  onlineStatus('Menghubungkan...');
+  const peer = new Peer();
+  online.peer = peer;
+  peer.on('open', () => {
+    const conn = peer.connect(peerIdFromCode(code), { reliable: true });
+    wireConn(conn);
+    conn.on('error', (e) => console.warn('[online] guest conn err', e));
+  });
+  peer.on('error', handlePeerError);
+}
+
+function handlePeerError(err) {
+  console.warn('[online] peer error', err.type, err.message);
+  if (err.type === 'peer-unavailable') {
+    onlineStatus('Kode tidak ditemukan. Coba cek lagi kodenya.', true);
+    document.getElementById('onlineJoinForm').style.display = '';
+  } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
+    onlineStatus('Koneksi gagal. Periksa internetmu, lalu coba lagi.', true);
+  } else if (err.type !== 'unavailable-id') {
+    onlineStatus('Terjadi kendala: ' + (err.message || err.type), true);
+  }
+}
+
+// --- Wiring UI online ---
+document.getElementById('onlineCreateBtn').addEventListener('click', () => {
+  document.getElementById('onlineActions').style.display = 'none';
+  startOnlineHost();
+});
+document.getElementById('onlineJoinBtn').addEventListener('click', () => {
+  document.getElementById('onlineJoinForm').style.display = '';
+  document.getElementById('onlineCodeInput').focus();
+});
+document.getElementById('onlineJoinGoBtn').addEventListener('click', () => {
+  const code = document.getElementById('onlineCodeInput').value.trim().toUpperCase();
+  if (!/^[A-Z2-9]{3}-?[A-Z2-9]{3}$/.test(code)) {
+    onlineStatus('Format kode salah (cth: K2P9-X7)', true);
+    return;
+  }
+  document.getElementById('onlineActions').style.display = 'none';
+  document.getElementById('onlineJoinForm').style.display = 'none';
+  startOnlineGuest(code);
+});
+document.getElementById('onlineJoinCancelBtn').addEventListener('click', () => {
+  document.getElementById('onlineJoinForm').style.display = 'none';
+  onlineStatus('');
+});
+document.getElementById('onlineCodeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('onlineJoinGoBtn').click();
+});
+document.getElementById('onlineCancelWaitBtn').addEventListener('click', () => {
+  cleanupOnline();
+  document.getElementById('onlineCodeBox').style.display = 'none';
+  document.getElementById('onlineCancelWaitBtn').style.display = 'none';
+  document.getElementById('onlineActions').style.display = '';
+  onlineStatus('');
 });
 
 // ---- Boot ----

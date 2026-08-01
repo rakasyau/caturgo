@@ -23,6 +23,7 @@
         <div class="setup-options">
           <button class="setup-btn active" data-config="mode" data-value="pve">🤖 vs AI</button>
           <button class="setup-btn" data-config="mode" data-value="pvp">👥 2 Pemain</button>
+          <button class="setup-btn" data-config="mode" data-value="online">🌐 Online</button>
         </div>
       </div>
 
@@ -41,6 +42,26 @@
           <button class="setup-btn active" data-config="color" data-value="w">♔ Putih</button>
           <button class="setup-btn" data-config="color" data-value="b">♚ Hitam</button>
         </div>
+      </div>
+
+      <div class="setup-section" id="setupOnlineSection" style="display:none">
+        <div class="setup-label">🌐 Online — main bareng teman</div>
+        <div class="online-actions" id="onlineActions">
+          <button class="setup-btn" id="onlineCreateBtn">🎲 Buat Game</button>
+          <button class="setup-btn" id="onlineJoinBtn">🔗 Gabung</button>
+        </div>
+        <div class="online-join" id="onlineJoinForm" style="display:none">
+          <input class="online-input" id="onlineCodeInput" placeholder="Kode undangan (cth: K2P9-X7)" maxlength="8" autocomplete="off" spellcheck="false">
+          <button class="setup-btn" id="onlineJoinGoBtn">Gabung</button>
+          <button class="setup-btn ghost-btn" id="onlineJoinCancelBtn">Batal</button>
+        </div>
+        <div class="online-code" id="onlineCodeBox" style="display:none">
+          <div class="online-code-label">🎲 Kode Undanganmu</div>
+          <div class="online-code-value" id="onlineCodeValue">----</div>
+          <div class="online-code-hint">Kirim kode ini ke temanmu, lalu tunggu dia gabung</div>
+        </div>
+        <div class="online-status" id="onlineStatus"></div>
+        <button class="setup-btn ghost-btn" id="onlineCancelWaitBtn" style="display:none">✖ Batal</button>
       </div>
 
       <button class="big-btn setup-start" id="setupStartBtn">🚀 Mulai Main</button>
@@ -111,6 +132,7 @@
     </div>
   </div>
 
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="chess.js"></script>
 </body>
 </html>
