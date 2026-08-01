@@ -998,7 +998,11 @@ function newGame() {
   state.capturedByWhite = []; state.capturedByBlack = [];
   state.historySAN = []; state.lastMove = null; state.aiThinking = false;
   state.pendingPromotion = null;
+  // Auto-orientasi papan: pemain hitam lihat dari sisi hitam (vs AI & online);
+  // mode 2 pemain (hot-seat) selalu putih di bawah.
+  state.flipped = state.mode === 'pvp' ? false : state.playerColor === 'b';
   renderBoard(); updateStatus(); updateCaptured(); updateMovesList();
+  applyFlip();
   if (state.mode === 'pve' && state.playerColor === 'b' && game.turn === 'w') {
     // AI plays white first
     setTimeout(scheduleAI, 400);
@@ -1118,10 +1122,7 @@ function startOnlineGame() {
   state.playerColor = online.color;
   document.getElementById('endgameModal').classList.remove('show');
   setupOverlay.classList.remove('show');
-  // Pemain hitam otomatis melihat papan dari sisi hitam
-  state.flipped = online.color === 'b';
-  newGame();
-  applyFlip();
+  newGame();   // orientasi papan otomatis mengikuti warna (lihat newGame)
 }
 
 function wireConn(conn) {
