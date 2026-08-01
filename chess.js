@@ -979,7 +979,7 @@ document.getElementById('undoBtn').addEventListener('click', () => {
 });
 document.getElementById('flipBtn').addEventListener('click', () => {
   state.flipped = !state.flipped;
-  boardEl.classList.toggle('flipped', state.flipped);
+  applyFlip();
 });
 document.getElementById('endgameNewBtn').addEventListener('click', () => {
   const modal = document.getElementById('endgameModal');
@@ -1107,12 +1107,21 @@ function leaveOnline() {
   renderBoard(); updateStatus();
 }
 
+function applyFlip() {
+  boardEl.classList.toggle('flipped', state.flipped);
+  const wrap = boardEl.closest('.board-wrap');
+  if (wrap) wrap.classList.toggle('flipped', state.flipped);
+}
+
 function startOnlineGame() {
   state.mode = 'online';
   state.playerColor = online.color;
   document.getElementById('endgameModal').classList.remove('show');
   setupOverlay.classList.remove('show');
+  // Pemain hitam otomatis melihat papan dari sisi hitam
+  state.flipped = online.color === 'b';
   newGame();
+  applyFlip();
 }
 
 function wireConn(conn) {

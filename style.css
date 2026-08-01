@@ -348,6 +348,9 @@ html, body {
   bottom: 3px; right: 4px;
 }
 .board.flipped .file-label { transform: rotate(180deg); }
+.board-wrap.flipped .board-coords-files {
+  transform: rotate(180deg);
+}
 
 /* ============== SQUARES ============== */
 .square {
