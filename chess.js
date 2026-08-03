@@ -959,14 +959,18 @@ document.querySelectorAll('.color-btn').forEach(b => b.addEventListener('click',
   newGame();
 }));
 
-document.getElementById('newGameBtn').addEventListener('click', () => {
-  if (state.mode === 'online') { leaveOnline(); return; }
-  // Kembali ke menu setup; game yang belum selesai bisa dihapus dulu
+function exitToMenu() {
   clearSave();
   cleanupOnline();
   resetSetupUI();
   setupOverlay.classList.add('show');
+}
+
+document.getElementById('newGameBtn').addEventListener('click', () => {
+  if (state.mode === 'online') { leaveOnline(); return; }
+  newGame();
 });
+document.getElementById('exitBtn').addEventListener('click', exitToMenu);
 document.getElementById('undoBtn').addEventListener('click', () => {
   if (state.mode === 'online') return;   // undo tidak berlaku di game online
   // Undo last 2 moves in PvE (player + AI), or 1 in PvP
