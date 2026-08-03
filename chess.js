@@ -874,6 +874,7 @@ function performMove(move, fromRemote = false) {
     updateStatus();
     updateCaptured();
     updateMovesList();
+    saveGame();
     if (state.mode === 'online' && !fromRemote) sendMove(move);
     checkEndgame();
     if (!state.pendingPromotion && state.mode === 'pve' && game.turn !== state.playerColor && !isGameOver()) {
@@ -960,7 +961,11 @@ document.querySelectorAll('.color-btn').forEach(b => b.addEventListener('click',
 
 document.getElementById('newGameBtn').addEventListener('click', () => {
   if (state.mode === 'online') { leaveOnline(); return; }
-  newGame();
+  // Kembali ke menu setup; game yang belum selesai bisa dihapus dulu
+  clearSave();
+  cleanupOnline();
+  resetSetupUI();
+  setupOverlay.classList.add('show');
 });
 document.getElementById('undoBtn').addEventListener('click', () => {
   if (state.mode === 'online') return;   // undo tidak berlaku di game online
@@ -976,10 +981,12 @@ document.getElementById('undoBtn').addEventListener('click', () => {
   state.lastMove = game.history.length ? game.history[game.history.length - 1].move : null;
   state.selected = null; state.legalForSelected = [];
   renderBoard(); updateStatus(); updateCaptured(); updateMovesList();
+  saveGame();
 });
 document.getElementById('flipBtn').addEventListener('click', () => {
   state.flipped = !state.flipped;
   applyFlip();
+  saveGame();
 });
 document.getElementById('endgameNewBtn').addEventListener('click', () => {
   const modal = document.getElementById('endgameModal');
@@ -1003,6 +1010,7 @@ function newGame() {
   state.flipped = state.mode === 'pvp' ? false : state.playerColor === 'b';
   renderBoard(); updateStatus(); updateCaptured(); updateMovesList();
   applyFlip();
+  saveGame();
   if (state.mode === 'pve' && state.playerColor === 'b' && game.turn === 'w') {
     // AI plays white first
     setTimeout(scheduleAI, 400);
@@ -1068,6 +1076,7 @@ const online = {
   connected: false, waiting: false, disconnected: false,
   rematchMe: false, rematchThem: false,
   keepalive: null, lastData: 0,
+  reconnecting: false, reconnectTimer: null,
 };
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';  // tanpa huruf ambigu (I,L,O,0,1)
@@ -1079,7 +1088,7 @@ function genRoomCode() {
 }
 
 function peerIdFromCode(code) {
-  return 'caturgo-' + code.replace('-', '').toLowerCase();
+  return 'caturgo-' + String(code || '').replace('-', '').toLowerCase();
 }
 
 function onlineStatus(text, isErr = false) {
@@ -1090,23 +1099,21 @@ function onlineStatus(text, isErr = false) {
 
 function cleanupOnline() {
   if (online.keepalive) { clearInterval(online.keepalive); online.keepalive = null; }
+  if (online.reconnectTimer) { clearInterval(online.reconnectTimer); online.reconnectTimer = null; }
   try { if (online.conn) online.conn.close(); } catch (e) {}
   try { if (online.peer) online.peer.destroy(); } catch (e) {}
   online.peer = null; online.conn = null; online.code = null;
   online.connected = false; online.waiting = false; online.disconnected = false;
   online.rematchMe = false; online.rematchThem = false;
   online.lastData = 0;
+  online.reconnecting = false;
 }
 
 function leaveOnline() {
   cleanupOnline();
+  clearSave();
   document.getElementById('endgameModal').classList.remove('show');
-  document.getElementById('onlineActions').style.display = '';
-  document.getElementById('onlineJoinForm').style.display = 'none';
-  document.getElementById('onlineCodeBox').style.display = 'none';
-  document.getElementById('onlineCancelWaitBtn').style.display = 'none';
-  document.getElementById('onlineCodeInput').value = '';
-  onlineStatus('');
+  resetSetupUI();
   setupOverlay.classList.add('show');
   renderBoard(); updateStatus();
 }
@@ -1137,6 +1144,14 @@ function wireConn(conn) {
       try { online.conn.send({ type: 'ping' }); } catch (e) {}
       if (Date.now() - online.lastData > 9000) handleOnlineDisconnect();
     }, 3000);
+    if (online.reconnecting) {
+      // Koneksi pulih setelah refresh — resync state biar dua sisi sinkron
+      online.reconnecting = false;
+      try { conn.send({ type: 'resync', state: onlineSnapshot() }); } catch (e) {}
+      // Fallback: kalau lawan nggak bales resync (mis. state identik), tetap lanjut
+      setTimeout(finishReconnect, 1500);
+      return;
+    }
     startOnlineGame();
     try { conn.send({ type: 'hello', color: online.color }); } catch (e) {}
   });
@@ -1153,6 +1168,21 @@ function handleOnlineData(raw) {
   if (!data || !data.type) return;
   online.lastData = Date.now();
   if (data.type === 'hello' || data.type === 'ping') return;   // heartbeat / handshake
+  if (data.type === 'resync' || data.type === 'resync-ack') {
+    const theirLen = data.state && data.state.historySAN ? data.state.historySAN.length : 0;
+    const myLen = onlineSnapshot().historySAN.length;
+    if (data.type === 'resync') {
+      // State dengan riwayat lebih panjang = lebih baru; kirim balik state kita
+      try { online.conn.send({ type: 'resync-ack', state: onlineSnapshot() }); } catch (e) {}
+      if (theirLen > myLen) adoptState(data.state);
+      else if (theirLen < myLen) { /* kita yang lebih baru, pertahankan */ }
+      finishReconnect();
+    } else { // resync-ack
+      if (theirLen > myLen) adoptState(data.state);
+      finishReconnect();
+    }
+    return;
+  }
   if (data.type === 'move') {
     const move = data.move;
     const oppColor = online.color === 'w' ? 'b' : 'w';
@@ -1186,8 +1216,31 @@ function handleOnlineDisconnect() {
     document.getElementById('onlineCancelWaitBtn').style.display = '';
     return;
   }
-  showEndgame('📡', 'Lawan Terputus', 'Koneksi ke lawan hilang');
+  // Koneksi putus di tengah game — tunggu lawan reconnect, jangan langsung akhiri
+  online.reconnecting = true;
+  showEndgame('📡', 'Lawan Terputus', 'Menunggu lawan kembali...');
   document.getElementById('endgameNewBtn').textContent = 'Kembali ke Menu';
+  startReconnect();
+}
+
+function startReconnect() {
+  if (online.reconnectTimer) clearInterval(online.reconnectTimer);
+  if (!online.isHost) {
+    // Guest: coba connect ulang ke host tiap 3 detik
+    online.reconnectTimer = setInterval(() => {
+      if (online.connected) {
+        clearInterval(online.reconnectTimer);
+        online.reconnectTimer = null;
+        return;
+      }
+      try {
+        const conn = online.peer.connect(peerIdFromCode(online.code), { reliable: true });
+        wireConn(conn);
+        conn.on('error', () => {});
+      } catch (e) {}
+    }, 3000);
+  }
+  // Host: peer-nya masih hidup, event 'connection' akan menangani reconnect
 }
 
 function sendMove(move) {
@@ -1250,6 +1303,7 @@ function startOnlineHost() {
 function startOnlineGuest(code) {
   if (typeof Peer === 'undefined') { onlineStatus('Gagal memuat modul online. Periksa internet.', true); return; }
   online.isHost = false; online.color = 'b';
+  online.code = code;   // penting untuk reconnect & persistence
   onlineStatus('Menghubungkan...');
   const peer = new Peer();
   online.peer = peer;
@@ -1307,5 +1361,138 @@ document.getElementById('onlineCancelWaitBtn').addEventListener('click', () => {
   onlineStatus('');
 });
 
+// =====================================================
+// GAME STATE PERSISTENCE — refresh nggak mengakhiri game
+// =====================================================
+const SAVE_KEY = 'caturgo-save-v1';
+
+function saveGame() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      v: 1,
+      mode: state.mode, playerColor: state.playerColor, aiDepth: state.aiDepth,
+      board: game.board, turn: game.turn, castling: game.castling,
+      enPassant: game.enPassant, halfmoveClock: game.halfmoveClock,
+      fullmoveNumber: game.fullmoveNumber, history: game.history,
+      capturedByWhite: state.capturedByWhite, capturedByBlack: state.capturedByBlack,
+      historySAN: state.historySAN, lastMove: state.lastMove, flipped: state.flipped,
+      onlineCode: online.code || null, onlineIsHost: online.isHost,
+    }));
+  } catch (e) { /* quota / privacy mode — abaikan */ }
+}
+
+function clearSave() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+}
+
+function loadSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function resetSetupUI() {
+  document.getElementById('onlineActions').style.display = '';
+  document.getElementById('onlineJoinForm').style.display = 'none';
+  document.getElementById('onlineCodeBox').style.display = 'none';
+  document.getElementById('onlineCancelWaitBtn').style.display = 'none';
+  document.getElementById('onlineCodeInput').value = '';
+  onlineStatus('');
+}
+
+function onlineSnapshot() {
+  return {
+    board: game.board, turn: game.turn, castling: game.castling,
+    enPassant: game.enPassant, halfmoveClock: game.halfmoveClock,
+    fullmoveNumber: game.fullmoveNumber, history: game.history,
+    historySAN: state.historySAN, capturedByWhite: state.capturedByWhite,
+    capturedByBlack: state.capturedByBlack, lastMove: state.lastMove, flipped: state.flipped,
+  };
+}
+
+function adoptState(s) {
+  if (!s) return;
+  game.board = s.board; game.turn = s.turn; game.castling = s.castling;
+  game.enPassant = s.enPassant; game.halfmoveClock = s.halfmoveClock;
+  game.fullmoveNumber = s.fullmoveNumber; game.history = s.history;
+  state.historySAN = s.historySAN || []; state.capturedByWhite = s.capturedByWhite || [];
+  state.capturedByBlack = s.capturedByBlack || []; state.lastMove = s.lastMove || null;
+  state.flipped = !!s.flipped;
+  state.selected = null; state.legalForSelected = [];
+  renderBoard(); updateStatus(); updateCaptured(); updateMovesList(); applyFlip();
+}
+
+function finishReconnect() {
+  if (online.reconnectTimer) { clearInterval(online.reconnectTimer); online.reconnectTimer = null; }
+  online.reconnecting = false;
+  online.disconnected = false;
+  online.connected = true;
+  document.getElementById('endgameModal').classList.remove('show');
+  updateStatus();
+}
+
+function startOnlineReconnect() {
+  online.reconnecting = true;
+  online.disconnected = true;
+  showEndgame('📡', 'Menyambung Ulang', 'Mencari lawan...');
+  document.getElementById('endgameNewBtn').textContent = 'Kembali ke Menu';
+  if (online.isHost) {
+    // Host: daftarkan ulang peer ID dari kode, tunggu guest connect
+    let attempts = 0;
+    const tryCreate = () => {
+      const peer = new Peer(peerIdFromCode(online.code));
+      online.peer = peer;
+      peer.on('open', () => { /* menunggu guest */ });
+      peer.on('connection', wireConn);
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id' && attempts < 20) {
+          attempts++;
+          setTimeout(() => { try { peer.destroy(); } catch (e) {} tryCreate(); }, 2000);
+        }
+      });
+    };
+    tryCreate();
+  } else {
+    // Guest: buat peer baru, lalu retry connect ke host
+    const peer = new Peer();
+    online.peer = peer;
+    peer.on('open', startReconnect);
+    peer.on('error', () => {});
+  }
+}
+
+function restoreGame(s) {
+  game.board = s.board; game.turn = s.turn; game.castling = s.castling;
+  game.enPassant = s.enPassant; game.halfmoveClock = s.halfmoveClock;
+  game.fullmoveNumber = s.fullmoveNumber; game.history = s.history;
+  state.mode = s.mode; state.playerColor = s.playerColor; state.aiDepth = s.aiDepth;
+  state.capturedByWhite = s.capturedByWhite || []; state.capturedByBlack = s.capturedByBlack || [];
+  state.historySAN = s.historySAN || []; state.lastMove = s.lastMove || null;
+  state.flipped = !!s.flipped;
+  state.selected = null; state.legalForSelected = []; state.aiThinking = false;
+  state.pendingPromotion = null;
+  if (s.mode === 'online') {
+    online.code = s.onlineCode || null;
+    online.isHost = !!s.onlineIsHost;
+    online.color = s.playerColor;
+    online.connected = false;
+    renderBoard(); updateStatus(); updateCaptured(); updateMovesList(); applyFlip();
+    startOnlineReconnect();
+    return;
+  }
+  renderBoard(); updateStatus(); updateCaptured(); updateMovesList(); applyFlip();
+  if (game.isCheckmate() || game.isStalemate()) {
+    checkEndgame();
+  } else if (s.mode === 'pve' && game.turn !== state.playerColor) {
+    setTimeout(scheduleAI, 400);   // giliran AI setelah refresh
+  }
+}
+
 // ---- Boot ----
-setupOverlay.classList.add('show');
+const savedGame = loadSave();
+if (savedGame && savedGame.v === 1 && savedGame.mode) {
+  restoreGame(savedGame);
+} else {
+  setupOverlay.classList.add('show');
+}

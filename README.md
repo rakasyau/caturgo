@@ -14,6 +14,7 @@ Game catur modern dengan AI — main melawan komputer atau lawan 2 pemain di per
 - 🏁 **Aturan lengkap** — castling, en passant, promosi (dengan modal pilihan bidak), skak, skakmat, stalemate
 - 🎨 **Tampilan menarik** — papan kayu dengan gradasi, bidak SVG detail, animasi gerakan & capture smooth, tema dark neon
 - 📱 **Responsive** — desktop, tablet, dan smartphone (board menyesuaikan ukuran layar)
+- 💾 **Anti-hilang** — game tersimpan otomatis (localStorage); refresh halaman nggak mengakhiri permainan, termasuk reconnect otomatis di mode online
 - 📜 **Riwayat langkah (SAN)** + bidak tertangkap + indikator material
 - ⏪ **Undo**, balik papan, game baru
 
